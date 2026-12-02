@@ -6,20 +6,56 @@
   <meta name="theme-color" content="#0f172a">
   <title>מפת האימונים · Garmin</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=4">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
   <header>
     <a class="gavish-hub" href="https://gavishori.github.io/" title="גביש">💎</a>
-    <h1>🗺️ מפת האימונים</h1>
-    <span id="stats" class="stats"></span>
+    <div class="brand">
+      <h1><span class="emo">🗺️ </span>מפת האימונים</h1>
+      <span id="stats" class="stats"></span>
+    </div>
     <span class="grow"></span>
-    <button id="btnTrails" class="ghost" hidden>🥾 שבילים</button>
-    <button id="btnList" class="ghost" hidden>☰ רשימה</button>
-    <button id="btnImport" class="ghost" hidden>⬆ ייבוא</button>
-    <button id="btnOut" class="ghost" hidden>יציאה</button>
+    <nav id="tools" hidden>
+      <div class="group filters">
+        <select id="year" title="שנה"><option value="">כל השנים</option></select>
+        <button id="btnTypes" class="dd" data-pop="popTypes" title="סוגי אימון"><span id="typesSum">כל הסוגים</span></button>
+      </div>
+      <div class="group">
+        <button id="btnTrails" title="כיסוי שבילים"><span class="ic">🥾</span><span class="lbl">שבילים</span></button>
+        <button id="btnAz" title="אזימוט וטווח מהמיקום שלי"><span class="ic">🧭</span><span class="lbl">אזימוט</span></button>
+        <button id="btnList" title="רשימת האימונים"><span class="ic">☰</span><span class="lbl">רשימה</span></button>
+        <button id="btnView" data-pop="popView" title="הגדרות תצוגה"><span class="ic">⚙</span><span class="lbl">תצוגה</span></button>
+        <button id="btnMore" data-pop="popMore" title="עוד" class="more">⋮</button>
+      </div>
+    </nav>
     <input id="file" type="file" accept=".json,.gpx" multiple hidden>
   </header>
+
+  <!-- dropdown panels, positioned under their button -->
+  <div id="popTypes" class="pop" hidden>
+    <div class="pophead">
+      <button id="typesAll">✓ הכל</button>
+      <button id="typesNone">✕ נקה הכל</button>
+    </div>
+    <div id="types"></div>
+  </div>
+  <div id="popView" class="pop" hidden>
+    <label class="prow"><span>מפת רקע</span>
+      <select id="basemap">
+        <option value="he">עברית (Israel Hiking)</option>
+        <option value="osm">OpenStreetMap</option>
+      </select>
+    </label>
+    <label class="prow"><span>עוצמת מסלולים</span><input id="strength" type="range" min="10" max="100" step="5"></label>
+    <label class="prow"><span>בהירות מפה</span><input id="bright" type="range" min="15" max="100" step="5"></label>
+    <label class="prow check"><input id="clean" type="checkbox"><span>ניקוי קפיצות GPS</span></label>
+    <label class="prow check"><input id="showCompass" type="checkbox"><span>מצפן על המפה</span></label>
+  </div>
+  <div id="popMore" class="pop" hidden>
+    <button id="btnImport" class="mi">⬆ ייבוא קובצי GPX / JSON</button>
+    <button id="btnOut" class="mi">↩ יציאה מהחשבון</button>
+  </div>
 
   <section id="login" class="center" hidden>
     <p>כניסה עם חשבון Google המורשה</p>
@@ -28,15 +64,29 @@
   </section>
 
   <main id="app" hidden>
-    <div id="filters">
-      <select id="year"><option value="">כל השנים</option></select>
-      <details id="typesBox"><summary id="typesSum">כל סוגי האימון</summary><div id="types"></div></details>
-      <label class="ctl" title="שקיפות ועובי קווי המסלולים">עוצמת מסלולים <input id="strength" type="range" min="10" max="100" step="5"></label>
-      <label class="ctl" title="כמה מפת הרקע בולטת">בהירות מפה <input id="bright" type="range" min="15" max="100" step="5"></label>
-      <label class="ctl" title="חיתוך קווים ישרים ארוכים שנוצרו משיבושי GPS או מהשהיית השעון"><input id="clean" type="checkbox"> ניקוי קפיצות GPS</label>
-    </div>
     <div id="wrap">
-      <div id="map"></div>
+      <div id="mapbox">
+        <div id="map"></div>
+
+        <div id="az" class="card" hidden>
+          <div class="cardhead"><b>🧭 אזימוט וטווח</b><button id="azClose" class="x" title="סגירה">✕</button></div>
+          <div class="azgrid">
+            <div><span>אזימוט</span><b id="azDeg">—</b><small id="azMil">&nbsp;</small></div>
+            <div><span>טווח</span><b id="azDist">—</b><small id="azBack">&nbsp;</small></div>
+          </div>
+          <div id="azTo" class="azsub"></div>
+          <div id="azFrom" class="azsub"></div>
+          <div id="azHint" class="azhint"></div>
+          <div class="azbtns">
+            <button id="azLocate">📍 למיקום שלי</button>
+            <button id="azCenter">⌖ מוצא במרכז המפה</button>
+          </div>
+        </div>
+
+        <button id="compass" class="compass" title="הכיוון שאליו המכשיר מופנה. לחיצה מפעילה את החיישן" hidden>
+          <span id="compassVal">—</span><small id="compassSub">כיוון</small>
+        </button>
+      </div>
       <aside id="list" hidden></aside>
       <aside id="trails" hidden></aside>
     </div>
@@ -44,6 +94,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=8"></script>
+  <script type="module" src="app.js?v=10"></script>
 </body>
 </html>

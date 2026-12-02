@@ -172,27 +172,14 @@ function build() {
   layers.clear();
   for (const a of acts) {
     const line = L.polyline(parts(decode(a.p), JUMP[kind(a.t)]), { ...base(a), renderer: canvas });
-    line.on("click", () => select(a, false));
+    line.on("click", () => { if (!az.on) select(a, false); });
     layers.set(a, line);
   }
   const years = [...new Set(acts.map((a) => a.s.slice(0, 4)))].sort().reverse();
   const cur = $("year").value;
   $("year").innerHTML = '<option value="">כל השנים</option>' + years.map((y) => `<option>${y}</option>`).join("");
   $("year").value = years.includes(cur) ? cur : "";
-  const used = Object.keys(TYPES).filter((k) => acts.some((a) => kind(a.t) === k));
-  $("types").innerHTML = "";
-  const sum = () => {
-    const on = used.filter((k) => !off.has(k));
-    $("typesSum").textContent = on.length === used.length ? "כל סוגי האימון" : on.length === 1 ? TYPES[on[0]][0] : `${on.length} מתוך ${used.length} סוגים`;
-  };
-  for (const k of used) {
-    const row = document.createElement("label");
-    row.className = "trow";
-    row.innerHTML = `<input type="checkbox"${off.has(k) ? "" : " checked"}><i style="background:${TYPES[k][1]}"></i>${TYPES[k][0]}`;
-    row.firstChild.onchange = (e) => { e.target.checked ? off.delete(k) : off.add(k); sum(); apply(false); };
-    $("types").appendChild(row);
-  }
-  sum();
+  buildTypes();
   apply(false);
   // Tracks span several countries, so open on the area where most workouts start instead of fitting the whole world.
   if (acts.length) {
@@ -200,6 +187,38 @@ function build() {
     const mid = (k) => starts.map((p) => p[k]).sort((a, b) => a - b)[starts.length >> 1];
     map.setView([mid("lat"), mid("lng")], 12);
   }
+}
+
+// ---- workout-type menu ----
+function buildTypes() {
+  const count = {};
+  for (const a of acts) { const k = kind(a.t); count[k] = (count[k] || 0) + 1; }
+  const used = Object.keys(TYPES).filter((k) => count[k]);
+  const changed = () => { prefs.off = [...off]; savePrefs(); typesSum(used); apply(false); };
+  $("types").innerHTML = "";
+  for (const k of used) {
+    const row = document.createElement("label");
+    row.className = "trow";
+    row.innerHTML = `<input type="checkbox"${off.has(k) ? "" : " checked"}><i style="background:${TYPES[k][1]}"></i>` +
+      `<span class="tl">${TYPES[k][0]}</span><span class="cnt">${count[k]}</span><button class="only" title="להציג רק את הסוג הזה">רק</button>`;
+    row.querySelector("input").onchange = (e) => { e.target.checked ? off.delete(k) : off.add(k); changed(); };
+    row.querySelector(".only").onclick = (e) => {
+      e.preventDefault();
+      off.clear(); for (const o of used) if (o !== k) off.add(o);
+      syncTypeBoxes(used); changed();
+    };
+    $("types").appendChild(row);
+  }
+  $("typesAll").onclick = () => { off.clear(); syncTypeBoxes(used); changed(); };
+  $("typesNone").onclick = () => { for (const k of used) off.add(k); syncTypeBoxes(used); changed(); };
+  typesSum(used);
+}
+function syncTypeBoxes(used) {
+  [...$("types").querySelectorAll("input")].forEach((box, i) => { box.checked = !off.has(used[i]); });
+}
+function typesSum(used) {
+  const on = used.filter((k) => !off.has(k));
+  $("typesSum").textContent = on.length === used.length ? "כל הסוגים" : !on.length ? "אף סוג" : on.length === 1 ? TYPES[on[0]][0] : `${on.length} מתוך ${used.length} סוגים`;
 }
 
 function apply(fit) {
@@ -211,7 +230,7 @@ function apply(fit) {
   }
   $("stats").textContent = shown.length
     ? `${shown.length} אימונים · ${km(shown.reduce((s, a) => s + (a.d || 0), 0))} ק"מ`
-    : acts.length ? "אין אימונים בסינון הזה" : "אין עדיין מסלולים — לחצו על ייבוא";
+    : acts.length ? "אין אימונים בסינון הזה" : "אין עדיין מסלולים — ייבוא בתפריט ⋮";
   $("list").innerHTML = "";
   for (const a of shown) {
     const el = document.createElement("div");
@@ -399,6 +418,169 @@ async function toggleTrails() {
   map.fitBounds(trailLayer.getBounds(), { padding: [20, 20] });
 }
 
+// ---- azimuth and range from my position ----
+// Origin = the device's GPS position (or a point the user drags/sets); target = a click on the map.
+// Azimuth is the initial great-circle bearing from true north; mils use the 6400 convention.
+const az = { on: false, origin: null, target: null, watch: null, me: null, acc: null, tgt: null, line: null, follow: true };
+const toRad = (d) => d * Math.PI / 180, toDeg = (r) => r * 180 / Math.PI;
+function bearing(a, b) {
+  const f1 = toRad(a.lat), f2 = toRad(b.lat), dl = toRad(b.lng - a.lng);
+  const y = Math.sin(dl) * Math.cos(f2), x = Math.cos(f1) * Math.sin(f2) - Math.sin(f1) * Math.cos(f2) * Math.cos(dl);
+  return (toDeg(Math.atan2(y, x)) + 360) % 360;
+}
+const fmtDist = (m) => m < 1000 ? `${Math.round(m)} מ'` : `${(m / 1000).toFixed(m < 10000 ? 2 : 1)} ק"מ`;
+const fmtLL = (p) => `<span class="ll">${p.lat.toFixed(5)}, ${p.lng.toFixed(5)}</span>`;
+const pin = (cls, size) => L.divIcon({ className: "", html: `<div class="${cls}"></div>`, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
+
+function azSetOrigin(ll, fromGps) {
+  az.origin = L.latLng(ll);
+  if (!az.me) {
+    az.me = L.marker(az.origin, { icon: pin("me-dot", 22), draggable: true, zIndexOffset: 1000, title: "נקודת המוצא — אפשר לגרור" }).addTo(map);
+    az.me.on("drag", () => {
+      az.follow = false; az.origin = az.me.getLatLng();
+      if (az.acc) { az.acc.remove(); az.acc = null; }
+      azDraw();
+    });
+  } else az.me.setLatLng(az.origin);
+  if (!fromGps && az.acc) { az.acc.remove(); az.acc = null; }
+  azDraw();
+}
+function azSetTarget(ll) {
+  az.target = L.latLng(ll);
+  if (!az.tgt) {
+    az.tgt = L.marker(az.target, { icon: pin("tgt-dot", 20), draggable: true, zIndexOffset: 900, title: "היעד — אפשר לגרור" }).addTo(map);
+    az.tgt.on("drag", () => { az.target = az.tgt.getLatLng(); azDraw(); });
+  } else az.tgt.setLatLng(az.target);
+  azDraw();
+}
+function azDraw() {
+  const o = az.origin, t = az.target;
+  $("azFrom").innerHTML = o ? `מוצא: ${fmtLL(o)}${az.follow && az.acc ? ` · דיוק ±${Math.round(az.acc.getRadius())} מ'` : ""}` : "";
+  $("azTo").innerHTML = t ? `יעד: ${fmtLL(t)}` : "";
+  if (!o || !t) {
+    $("azDeg").textContent = "—"; $("azDist").textContent = "—"; $("azMil").innerHTML = "&nbsp;"; $("azBack").innerHTML = "&nbsp;";
+    $("azHint").textContent = !o ? "מאתר מיקום…" : "לחצו על המפה כדי לבחור יעד";
+    if (az.line) { az.line.remove(); az.line = null; }
+    return;
+  }
+  const deg = bearing(o, t), back = bearing(t, o), d = map.distance(o, t);
+  $("azDeg").textContent = deg.toFixed(1) + "°";
+  $("azMil").textContent = Math.round(deg * 6400 / 360) + " אלפיות";
+  $("azDist").textContent = fmtDist(d);
+  $("azBack").textContent = "אזימוט חוזר " + back.toFixed(1) + "°";
+  $("azHint").textContent = "לחיצה נוספת על המפה מזיזה את היעד; את שתי הנקודות אפשר לגרור";
+  const label = `${deg.toFixed(1)}° · ${fmtDist(d)}`;
+  if (!az.line) {
+    // its own SVG pane above the tracks' canvas, with a dark casing so it stays visible over any colour
+    if (!azDraw.svg) { map.createPane("az").style.zIndex = 460; azDraw.svg = L.svg({ pane: "az" }); }
+    const opt = { pane: "az", renderer: azDraw.svg, interactive: false };
+    az.line = L.featureGroup([
+      L.polyline([o, t], { ...opt, color: "#0f172a", weight: 7, opacity: 0.7 }),
+      L.polyline([o, t], { ...opt, color: "#facc15", weight: 3.5, dashArray: "10 7" })
+    ]).addTo(map);
+    az.line.bindTooltip(label, { permanent: true, direction: "center", className: "azlabel" });
+  } else { az.line.eachLayer((l) => l.setLatLngs([o, t])); az.line.setTooltipContent(label); }
+}
+function azLocate() {
+  if (!navigator.geolocation) { $("azHint").textContent = "הדפדפן לא תומך באיתור מיקום — גררו את נקודת המוצא"; azSetOrigin(map.getCenter(), false); return; }
+  az.follow = true;
+  if (az.watch != null) navigator.geolocation.clearWatch(az.watch);
+  let first = true;
+  az.watch = navigator.geolocation.watchPosition((p) => {
+    if (!az.follow) return;
+    const ll = L.latLng(p.coords.latitude, p.coords.longitude);
+    if (!az.acc) az.acc = L.circle(ll, { radius: p.coords.accuracy, color: "#3b82f6", weight: 1, fillOpacity: 0.12, interactive: false }).addTo(map);
+    else az.acc.setLatLng(ll).setRadius(p.coords.accuracy);
+    azSetOrigin(ll, true);
+    if (first) { first = false; if (!map.getBounds().contains(ll)) map.setView(ll, Math.max(map.getZoom(), 13)); }
+  }, (e) => {
+    if (az.origin) return;
+    azSetOrigin(map.getCenter(), false);
+    $("azHint").textContent = (e.code === 1 ? "אין הרשאת מיקום" : "המיקום לא התקבל") + " — המוצא הוצב במרכז המפה, אפשר לגרור אותו";
+  }, { enableHighAccuracy: true, maximumAge: 5000, timeout: 15000 });
+}
+function azToggle(on = !az.on) {
+  az.on = on;
+  $("az").hidden = !on; $("btnAz").classList.toggle("active", on);
+  map.getContainer().style.cursor = on ? "crosshair" : "";
+  if (on) { map.closePopup(); azDraw(); azLocate(); return; }
+  if (az.watch != null) navigator.geolocation.clearWatch(az.watch);
+  for (const k of ["me", "acc", "tgt", "line"]) if (az[k]) { az[k].remove(); az[k] = null; }
+  az.watch = az.origin = az.target = null;
+}
+
+// ---- small compass: the device's heading in degrees (phones/tablets with a magnetometer) ----
+const compass = { listening: false, last: 0 };
+function onOrient(e) {
+  let h = null;
+  if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;                // iOS
+  else if (e.absolute && typeof e.alpha === "number") {                                       // Android
+    h = (360 - e.alpha + (screen.orientation?.angle || 0)) % 360;
+  }
+  if (h == null) return;
+  const now = Date.now(); if (now - compass.last < 120) return; compass.last = now;
+  $("compassVal").textContent = Math.round(h) % 360 + "°";
+  $("compassSub").textContent = Math.round(h * 6400 / 360) % 6400 + " אלפ'";
+}
+async function compassStart() {
+  if (compass.listening) return;
+  const D = window.DeviceOrientationEvent;
+  if (!D) { $("compassSub").textContent = "אין חיישן"; return; }
+  if (typeof D.requestPermission === "function") {                                            // iOS needs a tap first
+    try { if (await D.requestPermission() !== "granted") { $("compassSub").textContent = "לחצו להפעלה"; return; } }
+    catch (e) { $("compassSub").textContent = "לחצו להפעלה"; return; }
+  }
+  compass.listening = true;
+  if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", onOrient);
+  else addEventListener("deviceorientation", onOrient);
+  setTimeout(() => { if ($("compassVal").textContent === "—") $("compassSub").textContent = "אין חיישן"; }, 3000);
+}
+function compassShow(on) {
+  $("compass").hidden = !on;
+  if (on) compassStart();
+}
+
+// ---- dropdown panels ----
+let openPop = null;
+function closePop() {
+  if (!openPop) return;
+  openPop.pop.hidden = true; openPop.btn.classList.remove("open"); openPop = null;
+}
+for (const btn of document.querySelectorAll("[data-pop]")) {
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const pop = $(btn.dataset.pop), wasOpen = openPop && openPop.pop === pop;
+    closePop();
+    if (wasOpen) return;
+    pop.hidden = false; btn.classList.add("open"); openPop = { pop, btn };
+    const r = btn.getBoundingClientRect();
+    pop.style.top = r.bottom + 6 + "px";
+    // RTL: align the panel's right edge with the button, but keep it on screen
+    pop.style.left = Math.max(8, Math.min(r.right - pop.offsetWidth, innerWidth - pop.offsetWidth - 8)) + "px";
+  });
+}
+document.addEventListener("click", (e) => { if (openPop && !openPop.pop.contains(e.target)) closePop(); });
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closePop(); });
+addEventListener("resize", closePop);
+
+// ---- base map ----
+const BASEMAPS = {
+  // Israel Hiking Map renders Hebrew names everywhere it covers (Israel, Judea and Samaria, Golan);
+  // outside that area it returns no tile, so plain OpenStreetMap stays underneath.
+  he: () => [
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" }),
+    L.tileLayer("https://israelhiking.osm.org.il/Hebrew/Tiles/{z}/{x}/{y}.png", { maxZoom: 19, maxNativeZoom: 16, attribution: '<a href="https://israelhiking.osm.org.il" target="_blank" rel="noopener">Israel Hiking Map</a>' })
+  ],
+  osm: () => [L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap" })]
+};
+let baseLayers = [];
+function setBase(name) {
+  for (const l of baseLayers) l.remove();
+  baseLayers = (BASEMAPS[name] || BASEMAPS.he)();
+  for (const l of baseLayers) l.setOpacity($("bright").value / 100).addTo(map);
+  tiles = baseLayers.at(-1);
+}
+
 // ---- wiring ----
 $("btnLogin").onclick = async () => {
   $("loginErr").textContent = "";
@@ -408,42 +590,45 @@ $("btnLogin").onclick = async () => {
     else $("loginErr").textContent = e.message;
   }
 };
-$("btnOut").onclick = () => signOut(auth);
-$("btnImport").onclick = () => $("file").click();
+$("btnOut").onclick = () => { closePop(); signOut(auth); };
+$("btnImport").onclick = () => { closePop(); $("file").click(); };
 $("file").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
 $("btnList").onclick = () => {
   if (!$("trails").hidden) toggleTrails();
-  $("list").hidden = !$("list").hidden; map.invalidateSize();
+  $("list").hidden = !$("list").hidden; $("btnList").classList.toggle("active", !$("list").hidden); map.invalidateSize();
 };
-$("btnTrails").onclick = toggleTrails;
-// The filter bar scrolls sideways, which would clip a normal dropdown, so the type menu is placed with fixed coordinates.
-$("typesBox").ontoggle = () => {
-  if (!$("typesBox").open) return;
-  const r = $("typesSum").getBoundingClientRect(), m = $("types");
-  m.style.top = r.bottom + 4 + "px";
-  m.style.left = Math.max(8, Math.min(r.right - m.offsetWidth, innerWidth - m.offsetWidth - 8)) + "px";
-};
-document.addEventListener("click", (e) => { if (!$("typesBox").contains(e.target)) $("typesBox").open = false; });
-$("filters").addEventListener("scroll", () => { $("typesBox").open = false; });
+$("btnTrails").onclick = () => { toggleTrails(); $("btnList").classList.remove("active"); };
+$("btnAz").onclick = () => azToggle();
+$("azClose").onclick = () => azToggle(false);
+$("azLocate").onclick = () => { azLocate(); if (az.origin) map.panTo(az.origin); };
+$("azCenter").onclick = () => { az.follow = false; azSetOrigin(map.getCenter(), false); };
+$("compass").onclick = () => compassStart();
 $("year").onchange = () => apply(true);
+for (const k of prefs.off || []) off.add(k);
 $("strength").value = prefs.strength ?? 75;
 $("bright").value = prefs.bright ?? 100;
 $("clean").checked = prefs.clean ?? true;
+$("basemap").value = prefs.basemap || "he";
+$("showCompass").checked = prefs.compass ?? matchMedia("(pointer: coarse)").matches;
 $("strength").oninput = () => { prefs.strength = +$("strength").value; savePrefs(); restyle(); };
-$("bright").oninput = () => { prefs.bright = +$("bright").value; savePrefs(); if (tiles) tiles.setOpacity(prefs.bright / 100); };
+$("bright").oninput = () => { prefs.bright = +$("bright").value; savePrefs(); for (const l of baseLayers) l.setOpacity(prefs.bright / 100); };
+$("basemap").onchange = () => { prefs.basemap = $("basemap").value; savePrefs(); setBase(prefs.basemap); };
+$("showCompass").onchange = () => { prefs.compass = $("showCompass").checked; savePrefs(); compassShow(prefs.compass); };
 $("clean").onchange = () => {
   prefs.clean = $("clean").checked; savePrefs();
   for (const [a, line] of layers) line.setLatLngs(parts(decode(a.p), JUMP[kind(a.t)]));
 };
 
 onAuthStateChanged(auth, async (u) => {
-  for (const id of ["btnOut", "btnImport", "btnList", "btnTrails"]) $(id).hidden = !u;
+  $("tools").hidden = !u;
   $("login").hidden = !!u; $("app").hidden = !u;
-  if (!u) return;
+  if (!u) { closePop(); return; }
   if (!map) {
     map = L.map("map", { preferCanvas: true }).setView([32.27, 34.89], 12);
     canvas = L.canvas({ tolerance: 6 });
-    tiles = L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", { maxZoom: 19, attribution: "© OpenStreetMap", opacity: $("bright").value / 100 }).addTo(map);
+    setBase($("basemap").value);
+    map.on("click", (e) => { if (az.on) azSetTarget(e.latlng); });
+    compassShow($("showCompass").checked);
   }
   try { acts = await load(); trailRes = null; build(); }
   catch (e) {
