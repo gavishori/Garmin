@@ -483,9 +483,9 @@ function azDraw() {
   azTicks();
 }
 
-// Marks every 5 km along the azimuth line, like a ruler. The tick length is in screen pixels,
+// Marks every 2.5 km along the azimuth line, like a ruler. The tick length is in screen pixels,
 // so the marks are rebuilt after every zoom.
-const TICK = 5000;
+const TICK = 2500;
 function gcPoint(a, b, f) {               // point at fraction f along the great circle a→b
   const f1 = toRad(a.lat), l1 = toRad(a.lng), f2 = toRad(b.lat), l2 = toRad(b.lng);
   const d = 2 * Math.asin(Math.sqrt(Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin((l2 - l1) / 2) ** 2));
@@ -506,19 +506,21 @@ function azTicks() {
   if (!len) return;
   const nx = -(pt.y - po.y) / len, ny = (pt.x - po.x) / len;   // unit normal in screen space
   const gap = len * TICK / d;                                    // pixels between two marks
-  const every = gap >= 34 ? 1 : Math.ceil(34 / gap / 2) * 2;     // label only some marks when they crowd
+  const every = gap >= 30 ? 1 : Math.ceil(30 / gap / 2) * 2;     // label only some marks when they crowd
   if (gap < 4) return;                                           // zoomed far out: marks would merge
   const opt = { pane: "az", renderer: azDraw.svg, interactive: false };
+  // the numbers get their own pane above the line, so the line never covers them
+  if (!map.getPane("azlabels")) map.createPane("azlabels").style.zIndex = 470;
   const parts = [];
   for (let k = 1; k <= n; k++) {
     const ll = gcPoint(o, t, k * TICK / d), p = map.latLngToLayerPoint(ll);
-    const big = k % 2 === 0, h = big ? 9 : 6;
+    const big = k % 2 === 0, h = big ? 10 : 6;                  // every 5 km a longer mark
     const end = (s) => map.layerPointToLatLng(L.point(p.x + nx * h * s, p.y + ny * h * s));
     parts.push(L.polyline([end(-1), end(1)], { ...opt, color: "#0f172a", weight: 5, opacity: 0.8 }));
     parts.push(L.polyline([end(-1), end(1)], { ...opt, color: "#ffffff", weight: 2.5 }));
     if (k % every === 0) {
-      const lp = map.layerPointToLatLng(L.point(p.x + nx * 18, p.y + ny * 18));
-      parts.push(L.marker(lp, { pane: "az", interactive: false, keyboard: false,
+      const lp = map.layerPointToLatLng(L.point(p.x + nx * 24, p.y + ny * 24));
+      parts.push(L.marker(lp, { pane: "azlabels", interactive: false, keyboard: false,
         icon: L.divIcon({ className: "aztick", html: `<span>${k * TICK / 1000}</span>`, iconSize: [0, 0] }) }));
     }
   }
