@@ -131,6 +131,9 @@ async function importFiles(files) {
     } catch (e) { msg(`לא הצלחתי לקרוא את ${f.name}`); return; }
   }
   if (!incoming.length) { msg("לא נמצאו מסלולים בקבצים"); return; }
+  await mergeIncoming(incoming);
+}
+async function mergeIncoming(incoming) {
   const byId = new Map(acts.map((a) => [String(a.id), a]));
   const before = byId.size;
   for (const a of incoming) byId.set(String(a.id), a);
@@ -141,8 +144,120 @@ async function importFiles(files) {
   msg(`יובאו ${incoming.length} מסלולים (${merged.length - before} חדשים)`);
 }
 
+// ---- bookmarklet: pull new workouts from Garmin Connect ----
+// Garmin has no API for personal use and this site cannot call it, so this function runs as a bookmark
+// on connect.garmin.com (where the user is signed in). It collects the recent workouts that have a GPS
+// track and comes back to this page with them in the URL fragment, which browsers never send to a server.
+// It must stay self-contained: it is turned into source text with toString().
+async function garminSync() {
+  const SITE = "https://gavishori.github.io/Garmin/";
+  if (location.hostname !== "connect.garmin.com") {
+    if (confirm("הסימנייה עובדת מתוך Garmin Connect. לעבור לשם עכשיו?")) location.href = "https://connect.garmin.com/app/activities";
+    return;
+  }
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0f172a;color:#fff;" +
+    "font:16px system-ui,Arial;padding:14px 22px;border-radius:12px;box-shadow:0 8px 30px #0009;direction:rtl;border:1px solid #22c55e";
+  document.body.appendChild(box);
+  const say = (t) => { box.textContent = "🗺️ גרמין · " + t; };
+  const simplify = (pts, tol) => {
+    if (pts.length < 3) return pts;
+    const keep = new Uint8Array(pts.length); keep[0] = keep[pts.length - 1] = 1;
+    const st = [[0, pts.length - 1]];
+    while (st.length) {
+      const [a, b] = st.pop(); let max = 0, idx = -1;
+      const [ax, ay] = pts[a], [bx, by] = pts[b], dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy;
+      for (let i = a + 1; i < b; i++) {
+        let t = len ? ((pts[i][0] - ax) * dx + (pts[i][1] - ay) * dy) / len : 0; t = Math.max(0, Math.min(1, t));
+        const d = Math.hypot(pts[i][0] - ax - t * dx, pts[i][1] - ay - t * dy);
+        if (d > max) { max = d; idx = i; }
+      }
+      if (max > tol) { keep[idx] = 1; st.push([a, idx], [idx, b]); }
+    }
+    return pts.filter((_, i) => keep[i]);
+  };
+  const encode = (pts) => {
+    let out = "", pl = 0, pg = 0;
+    const enc = (v) => { v = v < 0 ? ~(v << 1) : v << 1; while (v >= 32) { out += String.fromCharCode((32 | (v & 31)) + 63); v >>= 5; } out += String.fromCharCode(v + 63); };
+    for (const [a, b] of pts) { const la = Math.round(a * 1e5), lg = Math.round(b * 1e5); enc(la - pl); enc(lg - pg); pl = la; pg = lg; }
+    return out;
+  };
+  try {
+    const csrf = document.querySelector('meta[name="csrf-token"]')?.content;
+    const h = csrf ? { "connect-csrf-token": csrf } : {};
+    const since = localStorage.getItem("gmapSince");
+    // 3 days of overlap with the last run (the map skips workouts it already has); 60 days the first time
+    const from = new Date(since ? Date.parse(since) - 3 * 864e5 : Date.now() - 60 * 864e5).toISOString().slice(0, 10);
+    say("מחפש אימונים מאז " + from.split("-").reverse().join("/") + "…");
+    const list = [];
+    for (let s = 0; ; s += 100) {
+      const r = await fetch(`/gc-api/activitylist-service/activities/search/activities?limit=100&start=${s}`, { headers: h });
+      if (!r.ok) throw new Error("רשימת האימונים החזירה " + r.status + " — רעננו את Garmin Connect ונסו שוב");
+      const page = await r.json(); let done = page.length < 100;
+      for (const a of page) { if (a.startTimeLocal.slice(0, 10) < from) { done = true; break; } list.push(a); }
+      if (done) break;
+    }
+    const todo = list.filter((a) => a.hasPolyline), out = [];
+    for (let i = 0; i < todo.length; i++) {
+      const a = todo[i];
+      say(`מוריד מסלול ${i + 1} מתוך ${todo.length}…`);
+      const r = await fetch(`/gc-api/activity-service/activity/${a.activityId}/details?maxChartSize=1&maxPolylineSize=4000`, { headers: h });
+      if (!r.ok) continue;
+      const d = await r.json();
+      const pts = (d.geoPolylineDTO?.polyline || []).filter((p) => p.valid !== false && p.lat != null).map((p) => [p.lat, p.lon]);
+      if (pts.length > 1) out.push({ id: a.activityId, n: a.activityName || "", t: a.activityType.typeKey, s: a.startTimeLocal.replace(" ", "T").slice(0, 19),
+        d: Math.round(a.distance || 0), u: Math.round(a.duration || 0), p: encode(simplify(pts, 0.00005)) });
+    }
+    if (!out.length) { say("אין אימונים חדשים עם מסלול GPS"); setTimeout(() => box.remove(), 5000); return; }
+    localStorage.setItem("gmapSince", out.map((a) => a.s).sort().at(-1));
+    say(`נמצאו ${out.length} אימונים — עובר למפה…`);
+    location.href = SITE + "#garmin=" + encodeURIComponent(JSON.stringify(out));
+  } catch (e) {
+    say("העדכון נכשל: " + e.message);
+    box.style.borderColor = "#ef4444"; box.onclick = () => box.remove();
+  }
+}
+const bookmarklet = "javascript:" + encodeURIComponent("(" + garminSync.toString() + ")()");
+
+// Workouts handed over by the bookmarklet arrive in the URL fragment. Any page could link here with such
+// a fragment, so every record is checked field by field and the user confirms before anything is saved.
+let pendingSync = null;
+{
+  const m = /^#garmin=(.+)$/.exec(location.hash);
+  if (m) {
+    pendingSync = decodeURIComponent(m[1]);
+    // kept for the session in case a sign-in redirect happens before the import
+    try { sessionStorage.setItem("garminSync", pendingSync); } catch (e) { /* private mode */ }
+    history.replaceState(null, "", location.pathname + location.search);
+  } else {
+    try { pendingSync = sessionStorage.getItem("garminSync"); } catch (e) { /* private mode */ }
+  }
+}
+function cleanSync(raw) {
+  let list; try { list = JSON.parse(raw); } catch (e) { return []; }
+  if (!Array.isArray(list)) return [];
+  const str = (v, n) => typeof v === "string" && v.length <= n;
+  const num = (v) => typeof v === "number" && isFinite(v) && v >= 0;
+  return list.filter((a) => a && num(a.id) && str(a.n, 200) && str(a.t, 60) && str(a.p, 200000) &&
+      /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d$/.test(a.s) && num(a.d) && num(a.u))
+    .map((a) => ({ id: a.id, n: a.n, t: a.t, s: a.s, d: a.d, u: a.u, p: a.p }));
+}
+async function runPendingSync() {
+  if (!pendingSync) return;
+  const raw = pendingSync; pendingSync = null;
+  try { sessionStorage.removeItem("garminSync"); } catch (e) { /* private mode */ }
+  const list = cleanSync(raw);
+  if (!list.length) { msg("הנתונים שהגיעו מ-Garmin לא תקינים"); return; }
+  const have = new Set(acts.map((a) => String(a.id)));
+  const fresh = list.filter((a) => !have.has(String(a.id)));
+  if (!fresh.length) { msg(`כל ${list.length} האימונים שהגיעו מ-Garmin כבר במפה`); return; }
+  const lines = fresh.slice(0, 8).map((a) => `• ${date(a.s)} ${a.n} (${km(a.d)} ק"מ)`).join("\n");
+  if (!confirm(`להוסיף למפה ${fresh.length} אימונים חדשים מ-Garmin?\n\n${lines}${fresh.length > 8 ? "\n…" : ""}`)) return;
+  await mergeIncoming(fresh);
+}
+
 // ---- map ----
-const km = (m) => (m / 1000).toFixed(m < 100000 ? 1 : 0);
+const km =(m) => (m / 1000).toFixed(m < 100000 ? 1 : 0);
 const dur = (s) => `${Math.floor(s / 3600)}:${String(Math.floor((s % 3600) / 60)).padStart(2, "0")}`;
 const date = (s) => s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4);
 
@@ -663,6 +778,15 @@ $("btnLogin").onclick = async () => {
 };
 $("btnOut").onclick = () => { closePop(); signOut(auth); };
 $("btnImport").onclick = () => { closePop(); $("file").click(); };
+$("bmLink").href = bookmarklet;
+$("bmLink").onclick = (e) => { e.preventDefault(); msg("גררו את הכפתור לסרגל הסימניות — לוחצים עליו מתוך Garmin Connect"); };
+$("btnBm").onclick = () => { closePop(); $("bmBox").hidden = false; };
+$("bmClose").onclick = () => { $("bmBox").hidden = true; };
+$("bmBox").onclick = (e) => { if (e.target === $("bmBox")) $("bmBox").hidden = true; };
+$("bmCopy").onclick = async () => {
+  try { await navigator.clipboard.writeText(bookmarklet); msg("קוד הסימנייה הועתק"); }
+  catch (e) { prompt("העתיקו את הקוד:", bookmarklet); }
+};
 $("file").onchange = (e) => { importFiles([...e.target.files]); e.target.value = ""; };
 $("btnList").onclick = () => {
   if (!$("trails").hidden) toggleTrails();
@@ -702,7 +826,7 @@ onAuthStateChanged(auth, async (u) => {
     map.on("zoomend", azTicks);
     compassShow($("showCompass").checked);
   }
-  try { acts = await load(); trailRes = null; build(); }
+  try { acts = await load(); trailRes = null; build(); await runPendingSync(); }
   catch (e) {
     $("stats").textContent = "";
     msg(e.code === "permission-denied" ? "לחשבון הזה אין הרשאה לצפות במסלולים" : "טעינת המסלולים נכשלה: " + e.message, 0);

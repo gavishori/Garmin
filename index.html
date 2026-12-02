@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a">
   <title>גרמין</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=7">
+  <link rel="stylesheet" href="style.css?v=8">
 </head>
 <body>
   <header>
@@ -53,8 +53,22 @@
     <label class="prow check"><input id="showCompass" type="checkbox"><span>מצפן על המפה</span></label>
   </div>
   <div id="popMore" class="pop" hidden>
+    <button id="btnBm" class="mi">🔖 סימנייה לעדכון מ-Garmin</button>
     <button id="btnImport" class="mi">⬆ ייבוא קובצי GPX / JSON</button>
     <button id="btnOut" class="mi">↩ יציאה מהחשבון</button>
+  </div>
+
+  <div id="bmBox" class="modal" hidden>
+    <div class="mcard">
+      <div class="cardhead"><b>🔖 עדכון אימונים מ-Garmin</b><button id="bmClose" class="x" title="סגירה">✕</button></div>
+      <p class="step"><b>1.</b> גררו את הכפתור הירוק לסרגל הסימניות של הדפדפן (פעם אחת בלבד):</p>
+      <p class="center"><a id="bmLink" class="bmlink" title="גררו אותי לסרגל הסימניות">⟳ עדכון גרמין</a></p>
+      <p class="step"><b>2.</b> אחרי אימון: היכנסו ל-<span class="ll">connect.garmin.com</span> ולחצו על הסימנייה.</p>
+      <p class="step"><b>3.</b> הסימנייה אוספת את האימונים החדשים עם GPS וחוזרת לכאן — מאשרים, והם נשמרים במפה.</p>
+      <p class="muted">בפעם הראשונה נאספים 60 הימים האחרונים, ואחר כך רק מה שחדש. אימון שכבר קיים במפה לא נכנס פעמיים.</p>
+      <p class="muted">אין סרגל סימניות (למשל בטלפון)? <button id="bmCopy">העתקת קוד הסימנייה</button><br>
+        צרו סימנייה חדשה, קראו לה "עדכון גרמין" והדביקו את הקוד בשדה הכתובת. בטלפון מפעילים אותה כשמקלידים את שמה בשורת הכתובת בתוך Garmin Connect.</p>
+    </div>
   </div>
 
   <section id="login" class="center" hidden>
@@ -108,6 +122,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=12"></script>
+  <script type="module" src="app.js?v=13"></script>
 </body>
 </html>
