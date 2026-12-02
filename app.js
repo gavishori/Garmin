@@ -17,10 +17,13 @@ const CHUNK = 700000;            // characters per Firestore document (limit is 
 const TYPES = {
   walk: ["הליכה", "#22c55e"], run: ["ריצה", "#f97316"], ride: ["רכיבה", "#3b82f6"],
   hike: ["טיול רגלי", "#a3e635"], swim: ["שחייה", "#06b6d4"], ski: ["סקי", "#f8fafc"],
-  sup: ["סאפ", "#14b8a6"], other: ["אחר", "#e879f9"]
+  sup: ["סאפ", "#14b8a6"], travel: ["Travel · נסיעה", "#fb7185"], other: ["אחר", "#e879f9"]
 };
-function kind(t) {
-  t = (t || "").toLowerCase();
+// Category of a workout. "Travel" is a custom profile on the watch that Garmin saves as type "other",
+// so it is recognised by its name ("Travel", "Rome Travel" …); drives and motorbike rides join it.
+function kind(a) {
+  const t = (a.t || "").toLowerCase();
+  if (/travel/i.test(a.n || "") || /driv|motor/.test(t)) return "travel";
   if (/hik|mountaineer|trek/.test(t)) return "hike";
   if (/walk/.test(t)) return "walk";
   if (/run|jog/.test(t)) return "run";
@@ -263,7 +266,7 @@ const date = (s) => s.slice(8, 10) + "/" + s.slice(5, 7) + "/" + s.slice(0, 4);
 
 // A straight hop longer than this (metres) between two recorded points is a GPS glitch or a paused watch
 // that was resumed elsewhere, not a real part of the workout; the line is cut there.
-const JUMP = { walk: 1500, run: 1500, hike: 1500, swim: 1500, sup: 1500, ride: 4000, ski: 4000, other: 10000 };
+const JUMP = { walk: 1500, run: 1500, hike: 1500, swim: 1500, sup: 1500, ride: 4000, ski: 4000, travel: 10000, other: 10000 };
 function parts(pts, limit) {
   if (!$("clean").checked) return [pts];
   const out = []; let cur = [pts[0]];
@@ -279,14 +282,14 @@ function parts(pts, limit) {
 const prefs = (() => { try { return JSON.parse(localStorage.getItem("garminMapPrefs")) || {}; } catch (e) { return {}; } })();
 function savePrefs() { try { localStorage.setItem("garminMapPrefs", JSON.stringify(prefs)); } catch (e) { /* private mode */ } }
 const strength = () => +$("strength").value / 100;
-const base = (a) => ({ color: TYPES[kind(a.t)][1], weight: 1 + 2 * strength(), opacity: strength() });
+const base = (a) => ({ color: TYPES[kind(a)][1], weight: 1 + 2 * strength(), opacity: strength() });
 function restyle() { for (const [a, line] of layers) if (a !== selected) line.setStyle(base(a)); }
 
 function build() {
   for (const l of layers.values()) l.remove();
   layers.clear();
   for (const a of acts) {
-    const line = L.polyline(parts(decode(a.p), JUMP[kind(a.t)]), { ...base(a), renderer: canvas });
+    const line = L.polyline(parts(decode(a.p), JUMP[kind(a)]), { ...base(a), renderer: canvas });
     line.on("click", () => { if (!az.on) select(a, false); });
     layers.set(a, line);
   }
@@ -307,7 +310,7 @@ function build() {
 // ---- workout-type menu ----
 function buildTypes() {
   const count = {};
-  for (const a of acts) { const k = kind(a.t); count[k] = (count[k] || 0) + 1; }
+  for (const a of acts) { const k = kind(a); count[k] = (count[k] || 0) + 1; }
   const used = Object.keys(TYPES).filter((k) => count[k]);
   const changed = () => { prefs.off = [...off]; savePrefs(); typesSum(used); apply(false); };
   $("types").innerHTML = "";
@@ -340,7 +343,7 @@ function apply(fit) {
   const y = $("year").value, shown = [];
   const only = trailRes && !$("trails").hidden ? trailRes[trailSel].mine : null;
   for (const [a, line] of layers) {
-    const ok = (!y || a.s.startsWith(y)) && !off.has(kind(a.t)) && (!only || only.has(a));
+    const ok = (!y || a.s.startsWith(y)) && !off.has(kind(a)) && (!only || only.has(a));
     if (ok) { line.addTo(map); shown.push(a); } else line.remove();
   }
   $("stats").textContent = shown.length
@@ -350,7 +353,7 @@ function apply(fit) {
   for (const a of shown) {
     const el = document.createElement("div");
     el.className = "item"; el.dataset.id = a.id;
-    el.innerHTML = `<i style="background:${TYPES[kind(a.t)][1]}"></i>${esc(a.n)}<small>${date(a.s)} · ${km(a.d || 0)} ק"מ · ${dur(a.u || 0)}</small>`;
+    el.innerHTML = `<i style="background:${TYPES[kind(a)][1]}"></i>${esc(a.n)}<small>${date(a.s)} · ${km(a.d || 0)} ק"מ · ${dur(a.u || 0)}</small>`;
     el.onclick = () => select(a, true);
     $("list").appendChild(el);
   }
@@ -366,7 +369,7 @@ function select(a, zoom) {
   if (zoom) map.fitBounds(line.getBounds(), { padding: [40, 40] });
   const link = typeof a.id === "number" ? `<br><a href="https://connect.garmin.com/app/activity/${a.id}" target="_blank" rel="noopener">פתיחה ב-Garmin</a>` : "";
   L.popup().setLatLng(line.getBounds().getCenter())
-    .setContent(`<b>${esc(a.n)}</b><br>${TYPES[kind(a.t)][0]} · ${date(a.s)} ${a.s.slice(11, 16)}<br>${km(a.d || 0)} ק"מ · ${dur(a.u || 0)}${link}`).openOn(map);
+    .setContent(`<b>${esc(a.n)}</b><br>${TYPES[kind(a)][0]} · ${date(a.s)} ${a.s.slice(11, 16)}<br>${km(a.d || 0)} ק"מ · ${dur(a.u || 0)}${link}`).openOn(map);
   for (const el of $("list").children) el.classList.toggle("sel", el.dataset.id === String(a.id));
 }
 
@@ -385,7 +388,7 @@ const cellKey = (la, lo) => Math.floor(la / CELL) + ":" + Math.floor(lo / CELL);
 // (e.g. a drive saved as "other" or as a hike) and must not count as walking a trail.
 const FOOT_MAX = { walk: 9, hike: 9, other: 8, run: 20 };
 const onFoot = (a) => {
-  const k = kind(a.t);
+  const k = kind(a);
   // "Travel" is the name the watch gives to trips recorded while driving, whatever their average speed
   if (!(k in FOOT_MAX) || /driv|motor/i.test(a.t || "") || /travel/i.test(a.n || "")) return false;
   return !(a.u > 0) || (a.d || 0) / a.u * 3.6 <= FOOT_MAX[k];
@@ -811,7 +814,7 @@ $("basemap").onchange = () => { prefs.basemap = $("basemap").value; savePrefs();
 $("showCompass").onchange = () => { prefs.compass2 = $("showCompass").checked; savePrefs(); compassShow(prefs.compass2); };
 $("clean").onchange = () => {
   prefs.clean = $("clean").checked; savePrefs();
-  for (const [a, line] of layers) line.setLatLngs(parts(decode(a.p), JUMP[kind(a.t)]));
+  for (const [a, line] of layers) line.setLatLngs(parts(decode(a.p), JUMP[kind(a)]));
 };
 
 onAuthStateChanged(auth, async (u) => {
