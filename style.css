@@ -77,9 +77,21 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
 .tgt-dot { width: 14px; height: 14px; border-radius: 50%; background: #facc15; border: 3px solid #0f172a; }
 
 /* ---- compass ---- */
-.compass { position: absolute; bottom: 24px; right: 10px; z-index: 1000; width: 74px; padding: 8px 4px; border-radius: 12px; background: #111c33ee; border: 1px solid #334155; display: flex; flex-direction: column; align-items: center; box-shadow: 0 6px 18px #0008; }
-.compass span { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; direction: ltr; }
+.compass { position: absolute; bottom: 24px; right: 10px; z-index: 1000; width: 104px; padding: 8px 6px 6px; border-radius: 14px; background: #111c33ee; border: 1px solid #334155; display: flex; flex-direction: column; align-items: center; gap: 2px; box-shadow: 0 6px 18px #0008; }
+.compass .dial { width: 88px; height: 88px; }
+.compass .ring { fill: #0f172a; stroke: #475569; stroke-width: 2; }
+.compass .ticks line { stroke: #64748b; stroke-width: 1.2; }
+.compass .ticks line.major { stroke: #cbd5e1; stroke-width: 2; }
+.compass .needle-n { fill: #ef4444; }
+.compass .needle-s { fill: #cbd5e1; }
+.compass .card { fill: #cbd5e1; font-size: 11px; font-weight: 700; text-anchor: middle; dominant-baseline: middle; }
+.compass .card.n { fill: #f87171; }
+.compass .lubber { fill: #facc15; }
+.compass .hub { fill: #e2e8f0; }
+.compass:not(.live) .dial { opacity: .55; }
+.compass span { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; direction: ltr; line-height: 1.1; }
 .compass small { font-size: 11px; color: #94a3b8; }
+.aztick span { position: absolute; transform: translate(-50%, -50%); background: #0f172a; color: #fff; border: 1px solid #94a3b8; border-radius: 5px; padding: 0 4px; font-size: 11px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 /* ---- trails panel ---- */
 #trails { width: 360px; font-size: 14px; }
@@ -123,5 +135,6 @@ main { flex: 1; display: flex; flex-direction: column; min-height: 0; position: 
   #wrap { flex-direction: column; }
   #list, #trails { width: auto; height: 45%; border-inline-start: 0; border-top: 1px solid #24324f; }
   .card { top: 8px; right: 8px; left: 8px; width: auto; }
-  .compass { bottom: 20px; }
+  .compass { bottom: 20px; width: 86px; }
+  .compass .dial { width: 70px; height: 70px; }
 }

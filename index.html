@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#0f172a">
   <title>מפת האימונים · Garmin</title>
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=7">
 </head>
 <body>
   <header>
@@ -84,6 +84,20 @@
         </div>
 
         <button id="compass" class="compass" title="הכיוון שאליו המכשיר מופנה. לחיצה מפעילה את החיישן" hidden>
+          <svg class="dial" viewBox="-50 -50 100 100" aria-hidden="true">
+            <circle r="47" class="ring"/>
+            <g id="compassRose">
+              <g class="ticks"></g>
+              <path d="M0 -40 L6 -6 L0 -10 L-6 -6 Z" class="needle-n"/>
+              <path d="M0 40 L6 6 L0 10 L-6 6 Z" class="needle-s"/>
+              <text y="-26" class="card n">N</text>
+              <text x="29" y="4" class="card">E</text>
+              <text y="33" class="card">S</text>
+              <text x="-29" y="4" class="card">W</text>
+            </g>
+            <path d="M0 -50 L5 -42 L-5 -42 Z" class="lubber"/>
+            <circle r="3" class="hub"/>
+          </svg>
           <span id="compassVal">—</span><small id="compassSub">כיוון</small>
         </button>
       </div>
@@ -94,6 +108,6 @@
   </main>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-  <script type="module" src="app.js?v=10"></script>
+  <script type="module" src="app.js?v=11"></script>
 </body>
 </html>

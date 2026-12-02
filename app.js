@@ -480,6 +480,49 @@ function azDraw() {
     ]).addTo(map);
     az.line.bindTooltip(label, { permanent: true, direction: "center", className: "azlabel" });
   } else { az.line.eachLayer((l) => l.setLatLngs([o, t])); az.line.setTooltipContent(label); }
+  azTicks();
+}
+
+// Marks every 5 km along the azimuth line, like a ruler. The tick length is in screen pixels,
+// so the marks are rebuilt after every zoom.
+const TICK = 5000;
+function gcPoint(a, b, f) {               // point at fraction f along the great circle a→b
+  const f1 = toRad(a.lat), l1 = toRad(a.lng), f2 = toRad(b.lat), l2 = toRad(b.lng);
+  const d = 2 * Math.asin(Math.sqrt(Math.sin((f2 - f1) / 2) ** 2 + Math.cos(f1) * Math.cos(f2) * Math.sin((l2 - l1) / 2) ** 2));
+  if (d === 0) return a;
+  const A = Math.sin((1 - f) * d) / Math.sin(d), B = Math.sin(f * d) / Math.sin(d);
+  const x = A * Math.cos(f1) * Math.cos(l1) + B * Math.cos(f2) * Math.cos(l2);
+  const y = A * Math.cos(f1) * Math.sin(l1) + B * Math.cos(f2) * Math.sin(l2);
+  const z = A * Math.sin(f1) + B * Math.sin(f2);
+  return L.latLng(toDeg(Math.atan2(z, Math.hypot(x, y))), toDeg(Math.atan2(y, x)));
+}
+function azTicks() {
+  if (az.ticks) { az.ticks.remove(); az.ticks = null; }
+  const o = az.origin, t = az.target;
+  if (!o || !t || !az.line) return;
+  const d = map.distance(o, t), n = Math.floor((d - 1) / TICK);
+  if (n < 1) return;
+  const po = map.latLngToLayerPoint(o), pt = map.latLngToLayerPoint(t), len = po.distanceTo(pt);
+  if (!len) return;
+  const nx = -(pt.y - po.y) / len, ny = (pt.x - po.x) / len;   // unit normal in screen space
+  const gap = len * TICK / d;                                    // pixels between two marks
+  const every = gap >= 34 ? 1 : Math.ceil(34 / gap / 2) * 2;     // label only some marks when they crowd
+  if (gap < 4) return;                                           // zoomed far out: marks would merge
+  const opt = { pane: "az", renderer: azDraw.svg, interactive: false };
+  const parts = [];
+  for (let k = 1; k <= n; k++) {
+    const ll = gcPoint(o, t, k * TICK / d), p = map.latLngToLayerPoint(ll);
+    const big = k % 2 === 0, h = big ? 9 : 6;
+    const end = (s) => map.layerPointToLatLng(L.point(p.x + nx * h * s, p.y + ny * h * s));
+    parts.push(L.polyline([end(-1), end(1)], { ...opt, color: "#0f172a", weight: 5, opacity: 0.8 }));
+    parts.push(L.polyline([end(-1), end(1)], { ...opt, color: "#ffffff", weight: 2.5 }));
+    if (k % every === 0) {
+      const lp = map.layerPointToLatLng(L.point(p.x + nx * 18, p.y + ny * 18));
+      parts.push(L.marker(lp, { pane: "az", interactive: false, keyboard: false,
+        icon: L.divIcon({ className: "aztick", html: `<span>${k * TICK / 1000}</span>`, iconSize: [0, 0] }) }));
+    }
+  }
+  az.ticks = L.layerGroup(parts).addTo(map);
 }
 function azLocate() {
   if (!navigator.geolocation) { $("azHint").textContent = "הדפדפן לא תומך באיתור מיקום — גררו את נקודת המוצא"; azSetOrigin(map.getCenter(), false); return; }
@@ -505,12 +548,30 @@ function azToggle(on = !az.on) {
   map.getContainer().style.cursor = on ? "crosshair" : "";
   if (on) { map.closePopup(); azDraw(); azLocate(); return; }
   if (az.watch != null) navigator.geolocation.clearWatch(az.watch);
-  for (const k of ["me", "acc", "tgt", "line"]) if (az[k]) { az[k].remove(); az[k] = null; }
+  for (const k of ["me", "acc", "tgt", "line", "ticks"]) if (az[k]) { az[k].remove(); az[k] = null; }
   az.watch = az.origin = az.target = null;
 }
 
-// ---- small compass: the device's heading in degrees (phones/tablets with a magnetometer) ----
-const compass = { listening: false, last: 0 };
+// ---- live compass: a dial that turns with the device (phones/tablets with a magnetometer) ----
+// The sensor fires many times a second; the dial eases towards the latest reading on every frame
+// so it turns smoothly, taking the short way round through north.
+const compass = { listening: false, target: null, shown: null, raf: 0, last: 0 };
+function compassTick() {
+  compass.raf = 0;
+  if (compass.target == null) return;
+  if (compass.shown == null) compass.shown = compass.target;
+  const diff = ((compass.target - compass.shown + 540) % 360) - 180;
+  compass.shown = (compass.shown + diff * 0.25 + 360) % 360;
+  $("compassRose").setAttribute("transform", `rotate(${(-compass.shown).toFixed(1)})`);
+  const now = Date.now();
+  if (now - compass.last > 100) {               // numbers change a little slower than the dial, to stay readable
+    compass.last = now;
+    const h = Math.round(compass.target) % 360;
+    $("compassVal").textContent = h + "°";
+    $("compassSub").textContent = Math.round(compass.target * 6400 / 360) % 6400 + " אלפ'";
+  }
+  if (Math.abs(diff) > 0.2) compass.raf = requestAnimationFrame(compassTick);
+}
 function onOrient(e) {
   let h = null;
   if (typeof e.webkitCompassHeading === "number") h = e.webkitCompassHeading;                // iOS
@@ -518,9 +579,9 @@ function onOrient(e) {
     h = (360 - e.alpha + (screen.orientation?.angle || 0)) % 360;
   }
   if (h == null) return;
-  const now = Date.now(); if (now - compass.last < 120) return; compass.last = now;
-  $("compassVal").textContent = Math.round(h) % 360 + "°";
-  $("compassSub").textContent = Math.round(h * 6400 / 360) % 6400 + " אלפ'";
+  compass.target = h;
+  $("compass").classList.add("live");
+  if (!compass.raf) compass.raf = requestAnimationFrame(compassTick);
 }
 async function compassStart() {
   if (compass.listening) return;
@@ -534,6 +595,14 @@ async function compassStart() {
   if ("ondeviceorientationabsolute" in window) addEventListener("deviceorientationabsolute", onOrient);
   else addEventListener("deviceorientation", onOrient);
   setTimeout(() => { if ($("compassVal").textContent === "—") $("compassSub").textContent = "אין חיישן"; }, 3000);
+}
+// draw the dial's degree marks once (every 10°, longer every 30°)
+{
+  const g = document.querySelector("#compassRose .ticks");
+  for (let a = 0; a < 360; a += 10) {
+    const r = (a - 90) * Math.PI / 180, major = a % 30 === 0, r1 = major ? 39 : 42;
+    g.insertAdjacentHTML("beforeend", `<line x1="${(Math.cos(r) * r1).toFixed(1)}" y1="${(Math.sin(r) * r1).toFixed(1)}" x2="${(Math.cos(r) * 46).toFixed(1)}" y2="${(Math.sin(r) * 46).toFixed(1)}"${major ? ' class="major"' : ""}/>`);
+  }
 }
 function compassShow(on) {
   $("compass").hidden = !on;
@@ -609,11 +678,11 @@ $("strength").value = prefs.strength ?? 75;
 $("bright").value = prefs.bright ?? 100;
 $("clean").checked = prefs.clean ?? true;
 $("basemap").value = prefs.basemap || "he";
-$("showCompass").checked = prefs.compass ?? matchMedia("(pointer: coarse)").matches;
+$("showCompass").checked = prefs.compass2 ?? true;
 $("strength").oninput = () => { prefs.strength = +$("strength").value; savePrefs(); restyle(); };
 $("bright").oninput = () => { prefs.bright = +$("bright").value; savePrefs(); for (const l of baseLayers) l.setOpacity(prefs.bright / 100); };
 $("basemap").onchange = () => { prefs.basemap = $("basemap").value; savePrefs(); setBase(prefs.basemap); };
-$("showCompass").onchange = () => { prefs.compass = $("showCompass").checked; savePrefs(); compassShow(prefs.compass); };
+$("showCompass").onchange = () => { prefs.compass2 = $("showCompass").checked; savePrefs(); compassShow(prefs.compass2); };
 $("clean").onchange = () => {
   prefs.clean = $("clean").checked; savePrefs();
   for (const [a, line] of layers) line.setLatLngs(parts(decode(a.p), JUMP[kind(a.t)]));
@@ -628,6 +697,7 @@ onAuthStateChanged(auth, async (u) => {
     canvas = L.canvas({ tolerance: 6 });
     setBase($("basemap").value);
     map.on("click", (e) => { if (az.on) azSetTarget(e.latlng); });
+    map.on("zoomend", azTicks);
     compassShow($("showCompass").checked);
   }
   try { acts = await load(); trailRes = null; build(); }
